@@ -26,6 +26,29 @@ def test_home_screen_is_the_resting_page(adapter):
     assert os.path.isfile(PAGE)
 
 
+def test_configured_wallpaper_is_shown_at_start(monkeypatch):
+    from ovos_legacy_mycroft_gui import homescreen
+    conf = {"PHAL": {"ovos-PHAL-plugin-wallpaper-manager": {
+        "selected_wallpaper": "/home/u/.local/share/wallpapers/background-04.png"}}}
+    monkeypatch.setattr(homescreen, "Configuration", lambda: conf)
+    assert homescreen.configured_wallpaper({}) == "/home/u/.local/share/wallpapers/background-04.png"
+    assert homescreen.configured_wallpaper({"wallpaper": "/w/a.jpg"}) == "/w/a.jpg"
+    monkeypatch.setattr(homescreen, "Configuration", lambda: {})
+    assert homescreen.configured_wallpaper({}) is None
+
+
+def test_start_values_carry_the_configured_wallpaper(clients, bus):
+    from ovos_legacy_mycroft_gui import LegacyMycroftGuiPlugin
+    plugin = LegacyMycroftGuiPlugin({"homescreen_weather": False,
+                                     "wallpaper": "/w/x/bg.png"}, bus=bus)
+    try:
+        data = [m["data"] for s, m in clients.sent if m.get("namespace") == HOME]
+        assert {"wallpaper_path": "/w/x/"} in data
+        assert {"selected_wallpaper": "bg.png"} in data
+    finally:
+        plugin.shutdown()
+
+
 def test_registered_app_reaches_every_client(adapter, clients, bus):
     bus.emit(Message("homescreen.register.app", {"skill_id": "s", "icon": "i.png",
                                                   "event": "s.open", "name": "S"}))

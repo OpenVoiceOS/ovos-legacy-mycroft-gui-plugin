@@ -24,6 +24,16 @@ TIME_SECONDS = 10
 WEATHER_SECONDS = 900
 
 
+def configured_wallpaper(config: dict):
+    """The wallpaper to show before the wallpaper manager answers: the
+    ``wallpaper`` of the adapter, else the ``selected_wallpaper`` of the PHAL
+    wallpaper manager in mycroft.conf."""
+    if config.get("wallpaper"):
+        return config["wallpaper"]
+    manager = Configuration().get("PHAL", {}).get("ovos-PHAL-plugin-wallpaper-manager", {})
+    return manager.get("selected_wallpaper")
+
+
 class Homescreen:
     def __init__(self, bus, screen, config=None):
         self.bus = bus
@@ -32,6 +42,7 @@ class Homescreen:
         self.notifications = []
         self.wallpaper_path = None
         self.wallpaper = None
+        self.use_wallpaper(configured_wallpaper(self.config))
         self.media_state = None
         # "skill_id": {"lang-code": ["utterance"]}
         self.skill_examples: Dict[str, Dict[str, List[str]]] = {}
@@ -163,9 +174,13 @@ class Homescreen:
         self.set(skill_info_prefix=self.config.get("examples_prefix", False))
 
     # wallpaper, with the API of the PHAL wallpaper manager
+    def use_wallpaper(self, url):
+        if url:
+            self.wallpaper_path, self.wallpaper = url.rsplit("/", 1)
+            self.wallpaper_path += "/"
+
     def handle_set_wallpaper(self, message):
-        self.wallpaper_path, self.wallpaper = message.data["url"].rsplit("/", 1)
-        self.wallpaper_path += "/"
+        self.use_wallpaper(message.data["url"])
         self.set(wallpaper_path=self.wallpaper_path)
         self.set(selected_wallpaper=self.wallpaper)
 

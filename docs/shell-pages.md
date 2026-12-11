@@ -13,7 +13,7 @@ The adapter sends the same data to the home screen of each session.
 | `homescreen.register.app` | Adds an app to the apps bar. |
 | `homescreen.register.examples` | Adds utterance examples, when `examples_enabled` is `true`. |
 | `detach_skill` | Removes the apps and examples of the skill. |
-| `homescreen.wallpaper.set` | Sets the wallpaper. The adapter sends `homescreen.metadata.get` at start, and the wallpaper manager replies. |
+| `homescreen.wallpaper.set` | Sets the wallpaper. At start the adapter shows the configured wallpaper: the adapter key `wallpaper`, else `PHAL.ovos-PHAL-plugin-wallpaper-manager.selected_wallpaper` in mycroft.conf. It then sends `homescreen.metadata.get`, and the wallpaper manager replies. |
 | `skill-ovos-weather.openvoiceos.weather.response` | Sets the weather. The adapter sends the request every 15 minutes. |
 | `ovos.notification.update_counter`, `ovos.notification.update_storage_model` | Sets the notifications. |
 | `ovos.widgets.timer.*`, `ovos.widgets.alarm.*` | Updates the timer and alarm widgets. |
