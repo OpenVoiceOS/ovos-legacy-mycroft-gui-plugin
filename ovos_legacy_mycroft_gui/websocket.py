@@ -36,7 +36,7 @@ from tornado.web import Application
 from tornado.websocket import WebSocketHandler
 
 if TYPE_CHECKING:
-    from ovos_legacy_mycroft_gui import LegacyMycoftGuiPlugin
+    from ovos_legacy_mycroft_gui import LegacyMycroftGuiPlugin
 
 _write_lock = Lock()
 
@@ -51,11 +51,11 @@ def get_gui_websocket_config() -> dict:
     })
 
 
-def create_gui_service(plugin: "LegacyMycoftGuiPlugin") -> Application:
+def create_gui_service(plugin: "LegacyMycroftGuiPlugin") -> Application:
     """Start the Tornado WebSocket server for Qt GUI clients.
 
     Args:
-        plugin: The owning :class:`LegacyMycoftGuiPlugin` instance.  Passed
+        plugin: The owning :class:`LegacyMycroftGuiPlugin` instance.  Passed
                 into the handler so it can synchronize state on new connections.
 
     Returns:
@@ -130,7 +130,7 @@ class QtGUIWebSocketHandler(WebSocketHandler):
         WebSocketHandler.__init__(self, *args, **kwargs)
         self._framework = "qt5"
         self._session_id: str = "default"
-        self._plugin: "LegacyMycoftGuiPlugin" = self.application.settings["gui_plugin"]
+        self._plugin: "LegacyMycroftGuiPlugin" = self.application.settings["gui_plugin"]
 
     # ------------------------------------------------------------------
     # Properties
@@ -188,12 +188,9 @@ class QtGUIWebSocketHandler(WebSocketHandler):
                     "skill_id": parsed.data.get("parameters", {}).get("skillId"),
                 }
             else:
-                # Generic event — forward as <namespace>.<event_name>
-                msg_type = (
-                    f"{parsed.data.get('namespace')}."
-                    f"{parsed.data.get('event_name')}"
-                )
-                msg_data = parsed.data.get("parameters", {})
+                msg_type, msg_data = self._plugin.client_event(
+                    self.session_id, parsed.data.get("namespace"), event_name,
+                    parsed.data.get("parameters", {}))
 
         elif parsed.msg_type == "mycroft.session.set":
             msg_type = f"{parsed.data.get('namespace')}.set"
@@ -229,6 +226,7 @@ class QtGUIWebSocketHandler(WebSocketHandler):
             return
 
         parsed.context["gui_framework"] = self.framework
+        parsed.context.setdefault("session", {})["session_id"] = self.session_id
         core_message = Message(msg_type, msg_data, parsed.context)
         LOG.debug("Forwarding to OVOS core bus")
         self._plugin.bus.emit(core_message)
@@ -249,24 +247,6 @@ class QtGUIWebSocketHandler(WebSocketHandler):
     def send(self, data: dict):
         """Serialize *data* to JSON and write it to this WebSocket."""
         self.write_message(json.dumps(data))
-
-    def send_pages(self, pages, namespace: str, position: int):
-        """Send a ``mycroft.gui.list.insert`` for *pages* to this client.
-
-        Args:
-            pages:     Iterable of :class:`~ovos_legacy_mycroft_gui.page.GuiPage`.
-            namespace: Skill / component identifier.
-            position:  Insertion position in the page list.
-        """
-        self.send({
-            "type": "mycroft.gui.list.insert",
-            "namespace": namespace,
-            "position": position,
-            "data": [
-                {"url": p.get_uri(self.framework), "page": p.name}
-                for p in pages
-            ],
-        })
 
     def check_origin(self, origin):
         """Allow cross-origin WebSocket connections (required for JS clients)."""
