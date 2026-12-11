@@ -5,23 +5,27 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "ovos-legacy-mycroft-gui-plugin"
 dynamic = ["version"]
-description = "Backward-compatible Qt/QML GUI adapter plugin for OpenVoiceOS — speaks the mycroft-gui WebSocket protocol"
+description = "OVOS GUI adapter for ovos-shell and other mycroft-gui Qt5 clients: GUI-1 templates, legacy pages, home screen and device settings"
 readme = "README.md"
 license = "Apache-2.0"
 authors = [{name = "OpenVoiceOS", email = "jarbasai@mailfence.com"}]
 requires-python = ">=3.9"
 dependencies = [
-    "ovos-plugin-manager>=2.1.0,<3.0.0",
-    "ovos_bus_client>=1.0.0,<3.0.0",
-    "ovos-utils>=0.0.37,<1.0.0",
-    "ovos-config>=0.0.12,<3.0.0",
-    "ovos-date-parser>=0.0.3,<1.0.0",
-    "tornado~=6.0,>=6.0.3",
+    "ovos-plugin-manager>=2.5.0a1",
+    "ovos_bus_client>=2.2.0a1",
+    "ovos-utils>=0.8.5",
+    "ovos-config>=0.0.12",
+    "ovos-date-parser>=0.0.3",
+    "tornado>=6.0.3",
 ]
 
 [project.optional-dependencies]
+# sunrise and sunset for night mode; without it night mode uses the configured times
+solar = ["chronologia>=0.62.13a1"]
 test = [
     "pytest",
+    # the end-to-end tests run the adapter under the NamespaceManager of ovos-gui
+    "ovos-gui>=1.6.0a1",
 ]
 
 [project.urls]
@@ -29,13 +33,13 @@ Homepage = "https://github.com/OpenVoiceOS/ovos-legacy-mycroft-gui-plugin"
 Repository = "https://github.com/OpenVoiceOS/ovos-legacy-mycroft-gui-plugin"
 
 [project.entry-points."opm.gui_adapter"]
-ovos-legacy-mycroft-gui = "ovos_legacy_mycroft_gui:LegacyMycoftGuiPlugin"
+ovos-legacy-mycroft-gui = "ovos_legacy_mycroft_gui:LegacyMycroftGuiPlugin"
 
 [tool.setuptools]
 include-package-data = true
 
 [tool.setuptools.package-data]
-ovos_legacy_mycroft_gui = ["ui/*.qml"]
+ovos_legacy_mycroft_gui = ["descriptions.json", "ui/**/*"]
 
 [tool.setuptools.packages.find]
 include = ["ovos_legacy_mycroft_gui*"]

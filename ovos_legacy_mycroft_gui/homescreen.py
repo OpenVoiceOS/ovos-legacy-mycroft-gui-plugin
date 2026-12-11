@@ -1,426 +1,224 @@
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#    http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
-"""HomescreenManager — data broker between the OVOS bus and the Qt homescreen.
+"""The home screen: the resting namespace of every session.
 
-This class takes over the responsibilities that ``ovos-skill-homescreen`` used
-to handle.  It subscribes to the relevant bus events, aggregates data (datetime,
-weather, wallpaper, notifications, apps, examples, connectivity, widgets), and
-re-emits everything as ``homescreen.data.*`` / ``homescreen.widget.*`` bus
-events consumed by ``HomescreenController.qml`` in ovos-shell.
-
-Bus events emitted
-------------------
-homescreen.data.time           { time_string, date_string, weekday_string,
-                                  day_string, month_string, year_string }
-homescreen.data.weather        { weather_code, weather_temp, weather_api_enabled }
-homescreen.data.wallpaper      { wallpaper_path, selected_wallpaper }
-homescreen.data.notifications  { notification_counter, notification_model }
-homescreen.data.apps           { applications_model }
-homescreen.data.examples       { skill_examples, skill_info_enabled, skill_info_prefix }
-homescreen.data.connectivity   { system_connectivity }
-homescreen.widget.timer        { count, ...widget fields... }
-homescreen.widget.alarm        { count, ...widget fields... }
-homescreen.widget.media        { enabled, widget, state }
+Ported from ovos-skill-homescreen (Apache-2.0). The namespace is that of the
+skill, so the pages and the messages of ovos-shell need no change. The adapter
+draws the home screen itself; it is not on the namespace stack of ovos-gui.
 """
-
 import random
 import threading
-from typing import Dict, List, Optional, Tuple
+from os.path import dirname, join
+from typing import Dict, List
 
-from ovos_bus_client import Message
-from ovos_config.config import Configuration
+from ovos_bus_client.message import Message
+from ovos_config import Configuration
 from ovos_date_parser import get_date_strings
-from ovos_utils.lang import standardize_lang_tag
+from ovos_utils.lang import standardize_lang_tag as standardize_lang
 from ovos_utils.log import LOG
 from ovos_utils.time import now_local
 
+from ovos_legacy_mycroft_gui import weather
 
-class HomescreenManager:
-    """Manages homescreen data and emits bus events consumed by the Qt client.
+PAGE = join(dirname(__file__), "ui", "homescreen", "idle.qml")
+SKILL_ID = "ovos-skill-homescreen.openvoiceos"
+TIME_SECONDS = 10
+WEATHER_SECONDS = 900
 
-    Instantiated by :class:`~ovos_legacy_mycroft_gui.LegacyMycoftGuiPlugin`
-    after the bus connection is established.
-    """
 
-    # How often (seconds) to push fresh datetime to the homescreen
-    _DT_INTERVAL = 10
-    # How often (seconds) to request a fresh weather update
-    _WEATHER_INTERVAL = 900
-    # How often (seconds) to rotate example utterances
-    _EXAMPLES_INTERVAL = 900
+def configured_wallpaper(config: dict):
+    """The wallpaper to show before the wallpaper manager answers: the
+    ``wallpaper`` of the adapter, else the ``selected_wallpaper`` of the PHAL
+    wallpaper manager in mycroft.conf."""
+    if config.get("wallpaper"):
+        return config["wallpaper"]
+    manager = Configuration().get("PHAL", {}).get("ovos-PHAL-plugin-wallpaper-manager", {})
+    return manager.get("selected_wallpaper")
 
-    def __init__(self, bus):
+
+class Homescreen:
+    def __init__(self, bus, screen, config=None):
         self.bus = bus
+        self.screen = screen
+        self.config = config or {}
+        self.notifications = []
+        self.wallpaper_path = None
+        self.wallpaper = None
+        self.use_wallpaper(configured_wallpaper(self.config))
+        self.media_state = None
+        # "skill_id": {"lang-code": ["utterance"]}
+        self.skill_examples: Dict[str, Dict[str, List[str]]] = {}
+        # "skill_id": {"icon": "xx.png", "event": "emit.this.bus.event", "name": "app name"}
+        self.apps: Dict[str, Dict[str, str]] = {}
+        self.stopped = threading.Event()
 
-        # Cached state
-        self._wallpaper_path: str = ""
-        self._selected_wallpaper: str = ""
-        self._notification_counter: int = 0
-        self._notification_model: list = []
-        self._system_connectivity: str = "offline"
-        self._media_player_state: Optional[str] = None
-
-        # "skill_id": {"icon": ..., "event": ..., "name": ...}
-        self._homescreen_apps: Dict[str, Dict[str, str]] = {}
-        # "skill_id": {"lang-code": ["utterance", ...]}
-        self._skill_examples: Dict[str, Dict[str, List[str]]] = {}
-
-        self._timers: List[threading.Timer] = []
-
-        self._register_handlers()
-        self._start_periodic_tasks()
-
-        # Ask any already-loaded skills to re-register their metadata
-        self.bus.emit(Message("homescreen.metadata.get"))
-        LOG.info("HomescreenManager started")
-
-    # ------------------------------------------------------------------
-    # Bus handler registration
-    # ------------------------------------------------------------------
-
-    def _register_handlers(self):
-        # Metadata registration
-        self.bus.on("homescreen.register.examples", self._handle_register_examples)
-        self.bus.on("homescreen.register.app", self._handle_register_app)
-        self.bus.on("detach_skill", self._handle_deregister_skill)
-
-        # Wallpaper
-        self.bus.on("homescreen.wallpaper.set", self._handle_set_wallpaper)
-
-        # Notifications
-        self.bus.on("ovos.notification.update_counter", self._handle_notification_counter)
-        self.bus.on("ovos.notification.update_storage_model", self._handle_notification_model)
-
-        # Weather
-        self.bus.on("skill-ovos-weather.openvoiceos.weather.response", self._handle_weather_response)
-
-        # Connectivity
-        self.bus.on("mycroft.network.connected", self._on_network_connected)
-        self.bus.on("mycroft.internet.connected", self._on_internet_connected)
-        self.bus.on("enclosure.notify.no_internet", self._on_no_internet)
-
-        # Timer/alarm widgets
-        self.bus.on("ovos.widgets.timer.update", self._handle_timer_widget)
-        self.bus.on("ovos.widgets.timer.display", self._handle_timer_widget)
-        self.bus.on("ovos.widgets.timer.remove", self._handle_timer_widget)
-        self.bus.on("ovos.widgets.alarm.update", self._handle_alarm_widget)
-        self.bus.on("ovos.widgets.alarm.display", self._handle_alarm_widget)
-        self.bus.on("ovos.widgets.alarm.remove", self._handle_alarm_widget)
-
-        # OCP media widget
-        self.bus.on("gui.player.media.service.sync.status", self._handle_media_state)
-        self.bus.on("ovos.common_play.track_info.response", self._handle_media_track_info)
-
-        # System ready — re-push all cached data so the homescreen is current
-        self.bus.on("mycroft.ready", self._on_mycroft_ready)
-
-    # ------------------------------------------------------------------
-    # Periodic tasks
-    # ------------------------------------------------------------------
-
-    def _start_periodic_tasks(self):
-        self._schedule(0, self._push_datetime)
-        self._schedule(5, self._request_weather)
-        self._schedule(5, self._push_examples)
-
-    def _schedule(self, delay: float, fn):
-        """Schedule *fn* to run after *delay* seconds (daemon thread)."""
-        t = threading.Timer(delay, fn)
-        t.daemon = True
-        t.start()
-        self._timers.append(t)
-
-    def _reschedule(self, interval: float, fn):
-        self._schedule(interval, fn)
-
-    # ------------------------------------------------------------------
-    # Datetime
-    # ------------------------------------------------------------------
-
-    def _push_datetime(self):
-        try:
-            config = Configuration()
-            lang = config.get("lang", "en-US")
-            date_format = config.get("date_format", "DMY")
-            time_format = config.get("time_format", "full")
-
-            parts = get_date_strings(
-                dt=now_local(),
-                date_format=date_format,
-                time_format=time_format,
-                lang=lang,
-            )
-            self.bus.emit(Message("homescreen.data.time", {
-                "time_string":    parts.get("time_string", ""),
-                "date_string":    parts.get("date_string", ""),
-                "weekday_string": parts.get("weekday_string", ""),
-                "day_string":     parts.get("day_string", ""),
-                "month_string":   parts.get("month_string", ""),
-                "year_string":    parts.get("year_string", ""),
-            }))
-        except Exception as e:
-            LOG.exception(f"HomescreenManager: datetime update failed: {e}")
-        finally:
-            self._reschedule(self._DT_INTERVAL, self._push_datetime)
-
-    # ------------------------------------------------------------------
-    # Weather
-    # ------------------------------------------------------------------
-
-    def _request_weather(self):
-        self.bus.emit(Message("skill-ovos-weather.openvoiceos.weather.request"))
-        self._reschedule(self._WEATHER_INTERVAL, self._request_weather)
-
-    def _handle_weather_response(self, message: Message):
-        report = message.data.get("report")
-        if report:
-            self.bus.emit(Message("homescreen.data.weather", {
-                "weather_api_enabled": True,
-                "weather_code": report.get("weather_code"),
-                "weather_temp": report.get("weather_temp"),
-            }))
-        else:
-            self.bus.emit(Message("homescreen.data.weather", {
-                "weather_api_enabled": False,
-                "weather_code": 0,
-                "weather_temp": "",
-            }))
-
-    # ------------------------------------------------------------------
-    # Wallpaper
-    # ------------------------------------------------------------------
-
-    def _handle_set_wallpaper(self, message: Message):
-        url = message.data.get("url", "")
-        self._wallpaper_path, self._selected_wallpaper = self._split_wallpaper(url)
-        self.bus.emit(Message("homescreen.data.wallpaper", {
-            "wallpaper_path":    self._wallpaper_path,
-            "selected_wallpaper": self._selected_wallpaper,
-        }))
-
-    @staticmethod
-    def _split_wallpaper(wallpaper: str) -> Tuple[str, str]:
-        parts = wallpaper.rsplit("/", 1)
-        if len(parts) == 2:
-            return parts[0] + "/", parts[1]
-        return "", wallpaper
-
-    # ------------------------------------------------------------------
-    # Notifications
-    # ------------------------------------------------------------------
-
-    def _handle_notification_counter(self, message: Message):
-        self._notification_counter = message.data.get("notification_counter", 0)
-        # Request the full storage model so we have up-to-date items
-        self.bus.emit(Message("ovos.notification.api.request.storage.model"))
-        self.bus.emit(Message("homescreen.data.notifications", {
-            "notification_counter": self._notification_counter,
-            "notification_model":   self._notification_model,
-        }))
-
-    def _handle_notification_model(self, message: Message):
-        self._notification_model = message.data.get("notification_model", [])
-        self.bus.emit(Message("homescreen.data.notifications", {
-            "notification_counter": self._notification_counter,
-            "notification_model":   self._notification_model,
-        }))
-
-    # ------------------------------------------------------------------
-    # Apps drawer
-    # ------------------------------------------------------------------
-
-    def _handle_register_app(self, message: Message):
-        skill_id = message.data.get("skill_id")
-        if not skill_id:
-            return
-        self._homescreen_apps[skill_id] = {
-            "icon":  message.data.get("icon", ""),
-            "event": message.data.get("event", ""),
-            "name":  message.data.get("name", skill_id),
+        self.handlers = {
+            "homescreen.register.examples": self.handle_register_examples,
+            "homescreen.register.app": self.handle_register_app,
+            "detach_skill": self.handle_detach_skill,
+            "homescreen.wallpaper.set": self.handle_set_wallpaper,
+            "ovos.notification.update_counter": self.handle_notification_counter,
+            "ovos.notification.update_storage_model": self.handle_notification_model,
+            "ovos.widgets.timer.update": self.handle_timer_widget,
+            "ovos.widgets.timer.display": self.handle_timer_widget,
+            "ovos.widgets.timer.remove": self.handle_timer_widget,
+            "ovos.widgets.alarm.update": self.handle_alarm_widget,
+            "ovos.widgets.alarm.display": self.handle_alarm_widget,
+            "ovos.widgets.alarm.remove": self.handle_alarm_widget,
+            weather.RESPONSE: self.handle_weather,
+            "gui.player.media.service.sync.status": self.handle_media_state,
+            "ovos.common_play.track_info.response": self.handle_track_info,
+            "mycroft.network.connected": lambda m: self.set_connectivity("network"),
+            "mycroft.internet.connected": lambda m: self.set_connectivity("online"),
+            "enclosure.notify.no_internet": lambda m: self.set_connectivity("offline"),
+            f"{SKILL_ID}.homescreen.swipe.change.wallpaper": self.handle_swipe_wallpaper,
         }
-        LOG.info(f"HomescreenManager: registered app from {skill_id}")
-        self._push_apps()
+        for msg_type, handler in self.handlers.items():
+            bus.on(msg_type, handler)
 
-    def _push_apps(self):
-        apps = [
-            {"name": d["name"], "thumbnail": d["icon"], "action": d["event"]}
-            for d in self._homescreen_apps.values()
-        ]
-        self.bus.emit(Message("homescreen.data.apps", {"applications_model": apps}))
+        screen.set_resting(SKILL_ID, PAGE)
+        self.show()
+        # the wallpaper manager answers with homescreen.wallpaper.set
+        bus.emit(Message("homescreen.metadata.get"))
+        self.thread = threading.Thread(target=self.refresh_loop, daemon=True)
+        self.thread.start()
 
-    # ------------------------------------------------------------------
-    # Example utterances
-    # ------------------------------------------------------------------
+    def set(self, **values):
+        self.screen.set_values("default", SKILL_ID, values)
 
-    def _handle_register_examples(self, message: Message):
-        lang = standardize_lang_tag(message.data.get("lang", "en-US"))
-        skill_id = message.data.get("skill_id")
-        utterances = message.data.get("utterances", [])
-        if skill_id:
-            if skill_id not in self._skill_examples:
-                self._skill_examples[skill_id] = {}
-            self._skill_examples[skill_id][lang] = utterances
-            LOG.info(f"HomescreenManager: registered examples from {skill_id}")
-            self._push_examples()
+    def send_event(self, name, data):
+        self.screen.event(SKILL_ID, name, data)
 
-    def _push_examples(self):
-        try:
-            config = Configuration()
-            lang = standardize_lang_tag(config.get("lang", "en-US"))
-            examples_enabled = config.get("homescreen", {}).get("examples_enabled", True)
-            examples_prefix = config.get("homescreen", {}).get("examples_prefix", False)
-            randomize = config.get("homescreen", {}).get("randomize_examples", True)
+    def show(self):
+        self.set(wallpaper_path=self.wallpaper_path)
+        self.set(selected_wallpaper=self.wallpaper)
+        self.set(notification={})
+        self.set(notification_model=self.notifications)
+        self.set(system_connectivity="offline")
+        self.set(persistent_menu_hint=self.config.get("persistent_menu_hint", False))
+        self.update_apps()
+        self.update_time()
+        self.request_weather()
+        self.update_examples()
+        config = Configuration()
+        self.set(rtl_mode=1 if config.get("rtl", False) else 0)
+        self.set(dateFormat=config.get("date_format") or "DMY")
+        self.bus.emit(Message("ovos.homescreen.displayed"))
 
-            examples: List[str] = []
-            for skill_data in self._skill_examples.values():
-                examples.extend(skill_data.get(lang, []))
-            examples = [e for e in examples if e.strip()]
+    def refresh_loop(self):
+        ticks = 0
+        while not self.stopped.wait(TIME_SECONDS):
+            ticks += 1
+            self.update_time()
+            if ticks % (WEATHER_SECONDS // TIME_SECONDS) == 0:
+                self.request_weather()
+                self.update_examples()
 
-            if examples and randomize:
+    def update_time(self):
+        config = Configuration()
+        strings = get_date_strings(dt=now_local(),
+                                   date_format=config.get("date_format", "DMY"),
+                                   time_format=config.get("time_format", "full"),
+                                   lang=config.get("lang", "en-US"))
+        for key in ("time", "date", "weekday", "day", "month", "year"):
+            self.set(**{f"{key}_string": strings.get(f"{key}_string")})
+
+    def request_weather(self):
+        self.bus.emit(Message(weather.REQUEST))
+
+    def handle_weather(self, message):
+        report = message.data.get("report")
+        self.set(weather_api_enabled=bool(report))
+        if report:
+            self.set(weather_code=report.get("weather_code"))
+            self.set(weather_temp=report.get("weather_temp"))
+
+    def set_connectivity(self, state):
+        self.set(system_connectivity=state)
+
+    # skills register their examples and apps
+    def handle_register_examples(self, message):
+        lang = standardize_lang(message.data["lang"])
+        skill_id = message.data["skill_id"]
+        self.skill_examples.setdefault(skill_id, {})[lang] = message.data["utterances"]
+        LOG.info(f"Registered utterance examples from: {skill_id}")
+        self.update_examples()
+
+    def handle_register_app(self, message):
+        data = message.data
+        self.apps[data["skill_id"]] = {"icon": data["icon"], "event": data["event"], "name": data["name"]}
+        LOG.info(f"Registered homescreen app from: {data['skill_id']}")
+        self.update_apps()
+
+    def handle_detach_skill(self, message):
+        self.skill_examples.pop(message.data["skill_id"], None)
+        self.apps.pop(message.data["skill_id"], None)
+
+    def update_apps(self):
+        apps = [{"name": a["name"], "thumbnail": a["icon"], "action": a["event"]}
+                for a in dict(self.apps).values()]
+        self.set(applications_model=apps)
+        self.set(apps_enabled=bool(apps))
+
+    def update_examples(self):
+        examples = []
+        enabled = self.config.get("examples_enabled", False)
+        if enabled:
+            lang = standardize_lang(Configuration().get("lang", "en-US"))
+            for data in dict(self.skill_examples).values():
+                examples += data.get(lang, [])
+        examples = [e for e in examples if e.strip()]
+        if examples:
+            if self.config.get("randomize_examples", True):
                 random.shuffle(examples)
+            self.set(skill_examples={"examples": examples})
+        self.set(skill_info_enabled=bool(examples))
+        self.set(skill_info_prefix=self.config.get("examples_prefix", False))
 
-            self.bus.emit(Message("homescreen.data.examples", {
-                "skill_examples":   {"examples": examples},
-                "skill_info_enabled": examples_enabled and bool(examples),
-                "skill_info_prefix": examples_prefix,
-            }))
-        except Exception as e:
-            LOG.exception(f"HomescreenManager: examples update failed: {e}")
-        finally:
-            self._reschedule(self._EXAMPLES_INTERVAL, self._push_examples)
+    # wallpaper, with the API of the PHAL wallpaper manager
+    def use_wallpaper(self, url):
+        if url:
+            self.wallpaper_path, self.wallpaper = url.rsplit("/", 1)
+            self.wallpaper_path += "/"
 
-    # ------------------------------------------------------------------
-    # Skill deregistration
-    # ------------------------------------------------------------------
+    def handle_set_wallpaper(self, message):
+        self.use_wallpaper(message.data["url"])
+        self.set(wallpaper_path=self.wallpaper_path)
+        self.set(selected_wallpaper=self.wallpaper)
 
-    def _handle_deregister_skill(self, message: Message):
-        skill_id = message.data.get("skill_id")
-        changed = False
-        if skill_id in self._skill_examples:
-            self._skill_examples.pop(skill_id)
-            changed = True
-        if skill_id in self._homescreen_apps:
-            self._homescreen_apps.pop(skill_id)
-            self._push_apps()
-            changed = False  # apps already pushed
-        if changed:
-            self._push_examples()
+    def handle_swipe_wallpaper(self, message):
+        self.bus.emit(Message("ovos.wallpaper.manager.change.wallpaper"))
 
-    # ------------------------------------------------------------------
-    # Connectivity
-    # ------------------------------------------------------------------
+    # notifications
+    def handle_notification_counter(self, message):
+        self.set(notifcation_counter=message.data.get("notification_counter", ""))
+        self.bus.emit(Message("ovos.notification.api.request.storage.model"))
 
-    def _on_network_connected(self, message: Message):
-        self._system_connectivity = "network"
-        self._push_connectivity()
+    def handle_notification_model(self, message):
+        self.notifications = message.data.get("notification_model", "")
+        self.set(notification_model=self.notifications)
 
-    def _on_internet_connected(self, message: Message):
-        self._system_connectivity = "online"
-        self._push_connectivity()
+    # widgets
+    def handle_timer_widget(self, message):
+        self.send_event("ovos.timer.widget.manager.update", message.data.get("widget", {}))
 
-    def _on_no_internet(self, message: Message):
-        self._system_connectivity = "offline"
-        self._push_connectivity()
+    def handle_alarm_widget(self, message):
+        self.send_event("ovos.alarm.widget.manager.update", message.data.get("widget", {}))
 
-    def _push_connectivity(self):
-        self.bus.emit(Message("homescreen.data.connectivity", {
-            "system_connectivity": self._system_connectivity,
-        }))
-
-    # ------------------------------------------------------------------
-    # Timer widget
-    # ------------------------------------------------------------------
-
-    def _handle_timer_widget(self, message: Message):
-        widget = message.data.get("widget", {})
-        count = message.data.get("count", widget.get("count", 0))
-        self.bus.emit(Message("homescreen.widget.timer", {
-            "count": count,
-            **widget,
-        }))
-
-    # ------------------------------------------------------------------
-    # Alarm widget
-    # ------------------------------------------------------------------
-
-    def _handle_alarm_widget(self, message: Message):
-        widget = message.data.get("widget", {})
-        count = message.data.get("count", widget.get("count", 0))
-        self.bus.emit(Message("homescreen.widget.alarm", {
-            "count": count,
-            **widget,
-        }))
-
-    # ------------------------------------------------------------------
-    # Media widget (OCP)
-    # ------------------------------------------------------------------
-
-    def _handle_media_state(self, message: Message):
-        state = message.data.get("state")
-        if state == 1:
-            self._media_player_state = "playing"
+    # the media widget replaces the examples bar
+    def handle_media_state(self, message):
+        state = {1: "playing", 0: "stopped", 2: "paused"}.get(message.data.get("state"))
+        if state is None:
+            return
+        self.media_state = state
+        if state != "stopped":
             self.bus.emit(Message("ovos.common_play.track_info"))
-            self.bus.emit(Message("homescreen.widget.media", {
-                "enabled": True,
-                "widget": {},
-                "state": "playing",
-            }))
-        elif state == 2:
-            self._media_player_state = "paused"
-            self.bus.emit(Message("ovos.common_play.track_info"))
-            self.bus.emit(Message("homescreen.widget.media", {
-                "enabled": True,
-                "widget": {},
-                "state": "paused",
-            }))
-        else:
-            self._media_player_state = "stopped"
-            self.bus.emit(Message("homescreen.widget.media", {
-                "enabled": False,
-                "widget": {},
-                "state": "stopped",
-            }))
+        self.send_event("ovos.media.widget.manager.update",
+                            {"enabled": state != "stopped", "widget": {}, "state": state})
 
-    def _handle_media_track_info(self, message: Message):
-        self.bus.emit(Message("homescreen.widget.media", {
-            "enabled": True,
-            "widget": message.data,
-            "state": self._media_player_state or "playing",
-        }))
-
-    # ------------------------------------------------------------------
-    # Re-push all cached state (e.g. after mycroft.ready)
-    # ------------------------------------------------------------------
-
-    def _on_mycroft_ready(self, message: Message):
-        self._push_apps()
-        self._push_connectivity()
-        if self._wallpaper_path or self._selected_wallpaper:
-            self.bus.emit(Message("homescreen.data.wallpaper", {
-                "wallpaper_path":    self._wallpaper_path,
-                "selected_wallpaper": self._selected_wallpaper,
-            }))
-        if self._notification_model or self._notification_counter:
-            self.bus.emit(Message("homescreen.data.notifications", {
-                "notification_counter": self._notification_counter,
-                "notification_model":   self._notification_model,
-            }))
-
-    # ------------------------------------------------------------------
-    # Shutdown
-    # ------------------------------------------------------------------
+    def handle_track_info(self, message):
+        self.send_event("ovos.media.widget.manager.update",
+                            {"enabled": True, "widget": message.data, "state": self.media_state})
 
     def shutdown(self):
-        for t in self._timers:
-            t.cancel()
-        self._timers.clear()
-        LOG.info("HomescreenManager stopped")
+        self.stopped.set()
+        for msg_type, handler in self.handlers.items():
+            self.bus.remove(msg_type, handler)
