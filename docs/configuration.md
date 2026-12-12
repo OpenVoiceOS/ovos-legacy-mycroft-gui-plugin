@@ -22,6 +22,7 @@ The settings of the adapter are in `mycroft.conf`, under `gui.adapters.ovos-lega
 
 | Key | Default | Meaning |
 | :--- | :--- | :--- |
+| `wallpaper` | the `selected_wallpaper` of `ovos-PHAL-plugin-wallpaper-manager` | The path of the home screen wallpaper at start. A later `homescreen.wallpaper.set` message replaces it. |
 | `homescreen_weather` | `true` | Get the home screen weather from Open-Meteo. Set `false` when a weather skill answers `skill-ovos-weather.openvoiceos.weather.request`. |
 | `examples_enabled` | `false` | Show the utterance examples that skills register. |
 | `randomize_examples` | `true` | Show the examples in random order. |

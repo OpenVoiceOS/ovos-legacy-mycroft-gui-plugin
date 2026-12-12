@@ -71,6 +71,17 @@ def test_timer_widget_is_a_page_event(adapter, clients, bus):
                   "data": {"count": 1}}) in clients.sent
 
 
+def test_wallpaper_name_without_a_folder_starts_the_adapter(clients, bus):
+    from ovos_legacy_mycroft_gui import LegacyMycroftGuiPlugin
+    plugin = LegacyMycroftGuiPlugin({"homescreen_weather": False,
+                                     "wallpaper": "bg.png"}, bus=bus)
+    try:
+        data = [m["data"] for s, m in clients.sent if m.get("namespace") == HOME]
+        assert {"selected_wallpaper": "bg.png"} in data
+    finally:
+        plugin.shutdown()
+
+
 def test_swipe_changes_wallpaper(adapter, bus):
     asked = collect(bus, "ovos.wallpaper.manager.change.wallpaper")
     msg_type, data = adapter.client_event("default", HOME,

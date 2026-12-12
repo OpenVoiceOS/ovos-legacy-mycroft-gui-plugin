@@ -4,6 +4,7 @@ Ported from ovos-skill-homescreen (Apache-2.0). The namespace is that of the
 skill, so the pages and the messages of ovos-shell need no change. The adapter
 draws the home screen itself; it is not on the namespace stack of ovos-gui.
 """
+import os
 import random
 import threading
 from os.path import dirname, join
@@ -176,8 +177,8 @@ class Homescreen:
     # wallpaper, with the API of the PHAL wallpaper manager
     def use_wallpaper(self, url):
         if url:
-            self.wallpaper_path, self.wallpaper = url.rsplit("/", 1)
-            self.wallpaper_path += "/"
+            path, self.wallpaper = os.path.split(url)
+            self.wallpaper_path = path + "/" if path else ""
 
     def handle_set_wallpaper(self, message):
         self.use_wallpaper(message.data["url"])
