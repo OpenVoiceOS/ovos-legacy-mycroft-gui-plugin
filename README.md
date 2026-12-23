@@ -1,44 +1,102 @@
 # ovos-legacy-mycroft-gui-plugin
+<!-- agent-hint
+covers: what the plugin does, install from source, mycroft.conf keys, known limits
+source: pyproject.toml, ovos_legacy_mycroft_gui/__init__.py, ovos_legacy_mycroft_gui/websocket.py, ovos_legacy_mycroft_gui/homescreen.py
+generated: no
+verify: python3 docs/check_examples.py
+see: docs/index.md
+-->
 
-This plugin is a GUI adapter for OpenVoiceOS. It translates the OVOS template API (the `SYSTEM_*` page templates) into the mycroft-gui Qt WebSocket protocol. Existing Qt5 and Qt6 GUI clients, such as [mycroft-gui-qt6](https://github.com/OpenVoiceOS/mycroft-gui-qt6), can then show skill output without any QML from the skill itself. Skills do not ship QML files. This plugin renders every page from its own bundled `ui/*.qml` files.
+This [OpenVoiceOS](https://github.com/OpenVoiceOS) GUI adapter plugin connects [ovos-gui](https://github.com/OpenVoiceOS/ovos-gui) to display clients that use the mycroft-gui WebSocket protocol. `ovos-gui` passes each `SYSTEM_*` page request to the plugin. The plugin tells the client which page to show, and sends the data of that page. It also puts the data for a home screen on the message bus.
 
-The plugin also runs `HomescreenManager`, which sends `homescreen.data.*` and `homescreen.widget.*` bus events. These events let a Qt shell, such as [ovos-shell](https://github.com/OpenVoiceOS/ovos-shell), show a live idle screen without depending on any skill. See [docs/homescreen.md](docs/homescreen.md) for the full list of events.
+The plugin ships no QML file. It sends a page address such as `SYSTEM:Text.qml`, and the client must find that file. The default branches of [mycroft-gui-qt6](https://github.com/OpenVoiceOS/mycroft-gui-qt6), [mycroft-gui-qt5](https://github.com/OpenVoiceOS/mycroft-gui-qt5) and [ovos-shell](https://github.com/OpenVoiceOS/ovos-shell) have no code for these addresses. Thus these clients do not show the pages.
 
 ## Install
 
+PyPI has no release of this package. Install it from the `dev` branch, into the environment that runs `ovos-gui`:
+
 ```bash
-pip install ovos-legacy-mycroft-gui-plugin
+git clone -b dev https://github.com/OpenVoiceOS/ovos-legacy-mycroft-gui-plugin
+uv pip install --prerelease=allow ./ovos-legacy-mycroft-gui-plugin ovos-gui
 ```
 
-The plugin registers under the `opm.gui_adapter` entry point:
+The `--prerelease=allow` option is necessary because only prereleases of `ovos-gui` and `ovos-plugin-manager` load GUI adapter plugins.
 
-```toml
-[project.entry-points."opm.gui_adapter"]
-ovos-legacy-mycroft-gui = "ovos_legacy_mycroft_gui:LegacyMycoftGuiPlugin"
+Restart `ovos-gui`. Its log holds this text:
+
+```text
+Loaded GUI adapter plugin: ovos-legacy-mycroft-gui
 ```
 
-[ovos-plugin-manager](https://github.com/OpenVoiceOS/ovos-plugin-manager) finds and loads it through this entry point. You do not call the plugin directly.
+`ovos-gui` loads each installed adapter, and no setting selects one. To stop the use of this adapter, uninstall the package.
 
-## Usage
+## Configuration
 
-Set the plugin as the GUI adapter in `mycroft.conf`:
+All keys are optional. This `mycroft.conf` block shows the default values:
 
 ```json
 {
   "gui": {
-    "module": "ovos-legacy-mycroft-gui"
+    "default_qt_version": 5,
+    "adapters": {
+      "ovos-legacy-mycroft-gui": {
+        "default_qt_version": 5
+      }
+    }
+  },
+  "gui_websocket": {
+    "host": "127.0.0.1",
+    "base_port": 18181,
+    "route": "/gui"
+  },
+  "homescreen": {
+    "examples_enabled": true,
+    "examples_prefix": false,
+    "randomize_examples": true
   }
 }
 ```
 
-[ovos-gui](https://github.com/OpenVoiceOS/ovos-gui), the GUI daemon in ovos-core, loads the adapter named in this setting at startup. From that point, every `SYSTEM_*` template event a skill sends goes through this plugin and reaches connected Qt clients over its WebSocket server (default port 18181).
+| Key | Default | Effect |
+| :--- | :--- | :--- |
+| `gui_websocket.host` | `127.0.0.1` | The address on which the WebSocket server listens. |
+| `gui_websocket.base_port` | `18181` | The port of the server. |
+| `gui_websocket.route` | `/gui` | The URL path of the server. |
+| `gui.adapters.ovos-legacy-mycroft-gui.default_qt_version` | `5` | The framework name in the `mycroft.gui.port` reply, when the client names none. `6` gives `qt6`, and other numbers give `qt5`. |
+| `gui.default_qt_version` | `5` | The framework name that the plugin records for a client, when its `mycroft.gui.connected` message on the WebSocket names none. |
+| `homescreen.examples_enabled` | `true` | With `false`, the examples event sets `skill_info_enabled` to `false`. |
+| `homescreen.examples_prefix` | `false` | The value of `skill_info_prefix` in the examples event. |
+| `homescreen.randomize_examples` | `true` | Shuffle the example utterances. |
+
+The default of `host` comes from the `mycroft.conf` of [ovos-config](https://github.com/OpenVoiceOS/ovos-config). Without a `gui_websocket` section, the code uses `0.0.0.0`. Keep `127.0.0.1` unless a display client runs on another computer. The value `0.0.0.0` opens the server to the whole network.
+
+The server does not read `gui_websocket.ssl`. It serves `ws://` only.
+
+The home screen data also uses the `lang`, `date_format` and `time_format` keys. See [Home screen](docs/homescreen.md#settings).
+
+The framework name does not change the page addresses.
+
+## Limits
+
+| Limit | Effect |
+| :--- | :--- |
+| The plugin keeps one display stack for all sessions ([issue 12](https://github.com/OpenVoiceOS/ovos-legacy-mycroft-gui-plugin/issues/12)) | With more than one session, a client can keep a page that closed |
+| The plugin has no `any_client_connected` method ([issue 11](https://github.com/OpenVoiceOS/ovos-legacy-mycroft-gui-plugin/issues/11)) | `gui.status.request` answers `connected: false` while a client is connected |
+| Some page requests have no page in this plugin | See [Requests that show no page](docs/templates.md#requests-that-show-no-page) |
+
+## Documentation
+
+| Page | What you get there |
+| :--- | :--- |
+| [Templates](docs/templates.md) | The page requests that the plugin shows, and those that it does not |
+| [WebSocket protocol](docs/protocol.md) | The messages between the plugin and a display client |
+| [Home screen](docs/homescreen.md) | The home screen events on the message bus |
+| [OVOS technical manual: GUI adapters](https://openvoiceos.github.io/beta-technical-manual/gui-adapters/) | How `ovos-gui` uses adapter plugins |
 
 ## Related projects
 
-- [OpenVoiceOS/ovos-gui](https://github.com/OpenVoiceOS/ovos-gui): the GUI daemon that loads this adapter
-- [OpenVoiceOS/ovos-plugin-manager](https://github.com/OpenVoiceOS/ovos-plugin-manager): defines the `AbstractGUIPlugin` base class and the `opm.gui_adapter` entry point
-- [OpenVoiceOS/mycroft-gui-qt6](https://github.com/OpenVoiceOS/mycroft-gui-qt6): a Qt6 client that speaks the WebSocket protocol this plugin implements
-- [OpenVoiceOS/ovos-shell](https://github.com/OpenVoiceOS/ovos-shell): a Qt shell that consumes the homescreen events this plugin emits
+- [ovos-plugin-manager](https://github.com/OpenVoiceOS/ovos-plugin-manager) defines the `AbstractGUIPlugin` base class and the `opm.gui_adapter` entry point group.
+- The shell in [mycroft-gui-qt6](https://github.com/OpenVoiceOS/mycroft-gui-qt6) reads the home screen events.
 
 ## License
 
