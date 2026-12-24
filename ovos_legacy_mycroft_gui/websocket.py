@@ -36,7 +36,7 @@ from tornado.web import Application
 from tornado.websocket import WebSocketHandler
 
 if TYPE_CHECKING:
-    from ovos_legacy_mycroft_gui import LegacyMycoftGuiPlugin
+    from ovos_legacy_mycroft_gui import LegacyMycroftGuiPlugin
 
 _write_lock = Lock()
 
@@ -51,11 +51,11 @@ def get_gui_websocket_config() -> dict:
     })
 
 
-def create_gui_service(plugin: "LegacyMycoftGuiPlugin") -> Application:
+def create_gui_service(plugin: "LegacyMycroftGuiPlugin") -> Application:
     """Start the Tornado WebSocket server for Qt GUI clients.
 
     Args:
-        plugin: The owning :class:`LegacyMycoftGuiPlugin` instance.  Passed
+        plugin: The owning :class:`LegacyMycroftGuiPlugin` instance.  Passed
                 into the handler so it can synchronize state on new connections.
 
     Returns:
@@ -90,24 +90,25 @@ def send_to_all_clients(message: dict):
             LOG.exception(f"Error sending to Qt client: {e}")
 
 
-def send_to_clients_for_site(site_id: str, message: dict):
-    """Send *message* only to Qt clients whose ``site_id`` matches.
+def send_to_clients_for_session(session_id: str, message: dict):
+    """Send *message* only to Qt clients whose ``session_id`` matches.
 
-    ``"default"`` is the site identifier for the on-device display — it is
-    **not** a wildcard; only clients that registered with ``site_id="default"``
-    will receive the message.
+    ``"default"`` is the session identifier for the on-device display — it is
+    **not** a wildcard; only clients that registered with ``session_id="default"``
+    will receive the message. Clients that share a screen (multi-room) share the
+    same ``session_id``.
 
     Args:
-        site_id: The target physical site identifier (e.g. ``"default"``,
-                 ``"living_room"``, or a random UUID for standalone GUIs).
+        session_id: The target session identifier (e.g. ``"default"`` for the
+                    on-device display, or a random UUID for standalone GUIs).
         message: Dict conforming to the mycroft-gui transport protocol.
     """
     for client in QtGUIWebSocketHandler.clients:
-        if client.site_id == site_id:
+        if client.session_id == session_id:
             try:
                 client.send(message)
             except Exception as e:
-                LOG.exception(f"Error sending to Qt client (site={site_id}): {e}")
+                LOG.exception(f"Error sending to Qt client (session={session_id}): {e}")
 
 
 def any_client_connected() -> bool:
@@ -128,8 +129,9 @@ class QtGUIWebSocketHandler(WebSocketHandler):
     def __init__(self, *args, **kwargs):
         WebSocketHandler.__init__(self, *args, **kwargs)
         self._framework = "qt5"
-        self._site_id: str = "default"
-        self._plugin: "LegacyMycoftGuiPlugin" = self.application.settings["gui_plugin"]
+        #: the session that the client named; shared screens name the same one
+        self.session_id: str = "default"
+        self._plugin: "LegacyMycroftGuiPlugin" = self.application.settings["gui_plugin"]
 
     # ------------------------------------------------------------------
     # Properties
@@ -139,11 +141,6 @@ class QtGUIWebSocketHandler(WebSocketHandler):
     def framework(self) -> str:
         """Qt framework string reported by this client (``"qt5"`` or ``"qt6"``)."""
         return self._framework
-
-    @property
-    def site_id(self) -> str:
-        """Physical site/screen identifier reported by this client."""
-        return self._site_id
 
     # ------------------------------------------------------------------
     # WebSocket lifecycle
@@ -187,25 +184,22 @@ class QtGUIWebSocketHandler(WebSocketHandler):
                     "skill_id": parsed.data.get("parameters", {}).get("skillId"),
                 }
             else:
-                # Generic event — forward as <namespace>.<event_name>
-                msg_type = (
-                    f"{parsed.data.get('namespace')}."
-                    f"{parsed.data.get('event_name')}"
-                )
-                msg_data = parsed.data.get("parameters", {})
+                msg_type, msg_data = self._plugin.client_event(
+                    self.session_id, parsed.data.get("namespace"), event_name,
+                    parsed.data.get("parameters", {}))
 
         elif parsed.msg_type == "mycroft.session.set":
             msg_type = f"{parsed.data.get('namespace')}.set"
             msg_data = parsed.data.get("data", {})
 
         elif parsed.msg_type == "mycroft.gui.connected":
-            # Qt client announcing its framework version and routing key.
+            # Qt client announcing its framework version and session.
             #
             # The client may send:
-            #   "site_id": "default"        → on-device GUI (Mark2, laptop)
-            #   "site_id": "living_room"    → named location group
-            #   "site_id": "<session-uuid>" → standalone remote GUI (phone)
+            #   "session_id": "default"        → on-device GUI (Mark2, laptop)
+            #   "session_id": "<session-uuid>" → standalone remote GUI (phone)
             #
+            # Clients that share a screen (multi-room) share the same session_id.
             # If omitted, defaults to "default" (on-device).
             default_qt = (
                 Configuration().get("gui", {}).get("default_qt_version") or 5
@@ -215,9 +209,10 @@ class QtGUIWebSocketHandler(WebSocketHandler):
                 qt = parsed.data.get("qt_version") or default_qt
                 framework = "qt6" if int(qt) == 6 else "qt5"
             self._framework = framework
-            site_id = parsed.data.get("site_id") or "default"
-            self._site_id = site_id
-            LOG.info(f"Qt client identified as {framework}, routing key='{site_id}'")
+            session_id = parsed.data.get("session_id") or "default"
+            if session_id != self.session_id:
+                self._plugin.change_session(self, session_id)
+            LOG.info(f"Qt client identified as {framework}, session_id='{session_id}'")
             msg_type = parsed.msg_type
             msg_data = parsed.data
 
@@ -228,6 +223,7 @@ class QtGUIWebSocketHandler(WebSocketHandler):
             return
 
         parsed.context["gui_framework"] = self.framework
+        parsed.context.setdefault("session", {})["session_id"] = self.session_id
         core_message = Message(msg_type, msg_data, parsed.context)
         LOG.debug("Forwarding to OVOS core bus")
         self._plugin.bus.emit(core_message)
@@ -248,24 +244,6 @@ class QtGUIWebSocketHandler(WebSocketHandler):
     def send(self, data: dict):
         """Serialize *data* to JSON and write it to this WebSocket."""
         self.write_message(json.dumps(data))
-
-    def send_pages(self, pages, namespace: str, position: int):
-        """Send a ``mycroft.gui.list.insert`` for *pages* to this client.
-
-        Args:
-            pages:     Iterable of :class:`~ovos_legacy_mycroft_gui.page.GuiPage`.
-            namespace: Skill / component identifier.
-            position:  Insertion position in the page list.
-        """
-        self.send({
-            "type": "mycroft.gui.list.insert",
-            "namespace": namespace,
-            "position": position,
-            "data": [
-                {"url": p.get_uri(self.framework), "page": p.name}
-                for p in pages
-            ],
-        })
 
     def check_origin(self, origin):
         """Allow cross-origin WebSocket connections (required for JS clients)."""
