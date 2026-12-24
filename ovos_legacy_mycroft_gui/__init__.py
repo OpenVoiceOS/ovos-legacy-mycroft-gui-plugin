@@ -87,7 +87,7 @@ class LegacyMycroftGuiPlugin(AbstractGUIPlugin):
             # the home button of ovos-shell, and the home entry of the settings
             bus.on("system.display.homescreen", self.go_home)
             bus.on("homescreen.manager.show_active", self.go_home)
-            if self.config.get("homescreen_weather", True):
+            if self.config.get("homescreen_weather", False):
                 self.weather = HomescreenWeather(bus)
             self.homescreen = Homescreen(bus, self.screen, self.config)
             self.settings = settings.DeviceSettings(bus, self.config)
@@ -114,6 +114,10 @@ class LegacyMycroftGuiPlugin(AbstractGUIPlugin):
     def synchronize(self, client):
         """Called by the WebSocket handler for a client that connected."""
         self.screen.synchronize(client)
+
+    def change_session(self, client, session_id: str):
+        """Called by the WebSocket handler for a client that names its session."""
+        self.screen.change_session(client, session_id)
 
     def client_event(self, session_id: str, namespace: str, event_name: str,
                      data: Dict[str, Any]) -> Tuple[str, Dict[str, Any]]:

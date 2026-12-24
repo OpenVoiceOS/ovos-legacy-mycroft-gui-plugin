@@ -248,10 +248,6 @@ class ConfigUIManager:
                     update_mycroft_config(mycroft_config_group)
 
         elif group_name == "misc":
-            for key in new_config:
-                if key == group_name:
-                    for subkey in new_config[key]:
-                        new_config[key][subkey] = self.find_and_update_config(
-                            subkey, configuration, new_config[key][subkey])
-
-                        update_mycroft_config(new_config[key][subkey])
+            update_mycroft_config({field["field_name"]: field["field_value"]
+                                   for field in configuration
+                                   if field["field_name"] in misc})

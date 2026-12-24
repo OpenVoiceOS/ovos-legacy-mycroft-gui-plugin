@@ -145,6 +145,17 @@ class QtScreen:
         self.send_all({"type": "mycroft.events.triggered", "namespace": skill_id,
                        "event_name": name, "data": data})
 
+    def change_session(self, client, session_id: str):
+        """Give a connected client the stack of session_id in place of its own."""
+        with self.lock:
+            shown = self._stack(client.session_id)
+            if shown:
+                client.send({"type": "mycroft.session.list.remove",
+                             "namespace": ACTIVE_SKILLS, "position": 0,
+                             "items_number": len(shown)})
+            client.session_id = session_id
+            self.synchronize(client)
+
     def synchronize(self, client):
         """Send the stack of the client's session to a client that connected."""
         with self.lock:

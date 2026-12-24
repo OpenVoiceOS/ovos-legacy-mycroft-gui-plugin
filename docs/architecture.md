@@ -18,6 +18,8 @@
 
 A client can send a `session_id` in its `mycroft.gui.connected` message on the GUI WebSocket. When it sends no `session_id`, its session is `default`. The adapter sends the messages of a session only to the clients of that session.
 
+The adapter does not know the session before that message comes. Until then the client gets the stack of `default`, with its texts. Then the adapter removes that stack and sends the stack of the named session.
+
 ## Page paths
 
 ovos-shell and the adapter run on the same device. The adapter sends the absolute path of a local QML file in each `mycroft.gui.list.insert` message.

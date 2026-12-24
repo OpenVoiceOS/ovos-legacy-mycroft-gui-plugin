@@ -24,7 +24,7 @@ The time and the date update every 10 seconds, with `ovos-date-parser`.
 
 ## Weather
 
-When `homescreen_weather` is `true`, the adapter answers `skill-ovos-weather.openvoiceos.weather.request` with the current weather from Open-Meteo, at the location in `mycroft.conf`. It keeps an answer for 10 minutes. It uses `urllib` of the Python standard library.
+A weather skill answers the weather request. On a device with no weather skill, set `homescreen_weather` to `true`: then the adapter itself answers `skill-ovos-weather.openvoiceos.weather.request` with the current weather from Open-Meteo, at the location in `mycroft.conf`. The latitude and the longitude of the device go to Open-Meteo. The adapter keeps an answer for 10 minutes. It uses `urllib` of the Python standard library.
 
 ## Settings
 

@@ -129,7 +129,8 @@ class QtGUIWebSocketHandler(WebSocketHandler):
     def __init__(self, *args, **kwargs):
         WebSocketHandler.__init__(self, *args, **kwargs)
         self._framework = "qt5"
-        self._session_id: str = "default"
+        #: the session that the client named; shared screens name the same one
+        self.session_id: str = "default"
         self._plugin: "LegacyMycroftGuiPlugin" = self.application.settings["gui_plugin"]
 
     # ------------------------------------------------------------------
@@ -140,11 +141,6 @@ class QtGUIWebSocketHandler(WebSocketHandler):
     def framework(self) -> str:
         """Qt framework string reported by this client (``"qt5"`` or ``"qt6"``)."""
         return self._framework
-
-    @property
-    def session_id(self) -> str:
-        """Session identifier reported by this client (shared screens share one)."""
-        return self._session_id
 
     # ------------------------------------------------------------------
     # WebSocket lifecycle
@@ -214,7 +210,8 @@ class QtGUIWebSocketHandler(WebSocketHandler):
                 framework = "qt6" if int(qt) == 6 else "qt5"
             self._framework = framework
             session_id = parsed.data.get("session_id") or "default"
-            self._session_id = session_id
+            if session_id != self.session_id:
+                self._plugin.change_session(self, session_id)
             LOG.info(f"Qt client identified as {framework}, session_id='{session_id}'")
             msg_type = parsed.msg_type
             msg_data = parsed.data
