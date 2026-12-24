@@ -9,7 +9,7 @@ description = "OVOS GUI adapter for ovos-shell and other mycroft-gui Qt5 clients
 readme = "README.md"
 license = "Apache-2.0"
 authors = [{name = "OpenVoiceOS", email = "jarbasai@mailfence.com"}]
-requires-python = ">=3.9"
+requires-python = ">=3.11"
 dependencies = [
     "ovos-plugin-manager>=2.5.0a1",
     "ovos_bus_client>=2.2.0a1",
