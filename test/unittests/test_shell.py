@@ -1,6 +1,7 @@
 """The pages of the shell: home screen, weather, settings, Wi-Fi, theme, night mode."""
 import json
 import os
+import threading
 from datetime import timedelta
 from os.path import join
 
@@ -107,10 +108,22 @@ def test_adapter_answers_weather_request(clients, bus, monkeypatch):
     monkeypatch.setattr(weather, "fetch_report",
                         lambda: weather.build_report(OPEN_METEO, "metric"))
     answers = collect(bus, weather.RESPONSE)
-    plugin = LegacyMycroftGuiPlugin({}, bus=bus)
+    plugin = LegacyMycroftGuiPlugin({"homescreen_weather": True}, bus=bus)
     plugin.weather.answer(Message(weather.REQUEST))
     plugin.shutdown()
     assert answers[-1].data["report"]["weather_temp"] == 12.5
+
+
+def test_no_weather_request_leaves_the_device_by_default(clients, bus, monkeypatch):
+    from ovos_legacy_mycroft_gui import LegacyMycroftGuiPlugin
+    asked = threading.Event()
+    monkeypatch.setattr(weather, "urlopen", lambda *args, **kwargs: asked.set())
+    plugin = LegacyMycroftGuiPlugin({}, bus=bus)
+    try:
+        bus.emit(Message(weather.REQUEST))
+        assert not asked.wait(1)
+    finally:
+        plugin.shutdown()
 
 
 # settings, end to end through the NamespaceManager of ovos-gui
