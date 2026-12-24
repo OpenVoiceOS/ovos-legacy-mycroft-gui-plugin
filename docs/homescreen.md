@@ -1,199 +1,109 @@
-# HomescreenManager
+# Home screen
+<!-- agent-hint
+covers: home screen events, their data fields, intervals, the bus messages that the plugin reads, settings
+source: ovos_legacy_mycroft_gui/homescreen.py
+generated: no
+verify: python3 docs/check_examples.py
+see: ../README.md, protocol.md
+-->
 
-`HomescreenManager` (`ovos_legacy_mycroft_gui/homescreen.py`) handles the homescreen
-data that `ovos-skill-homescreen` used to handle. `LegacyMycoftGuiPlugin` creates
-one `HomescreenManager` instance when the bus connection is available.
+This page lists the home screen events of the plugin. A display uses them to draw an idle screen with the time, the weather, notifications, apps and examples.
 
----
+`HomescreenManager` sends these events on the message bus. The plugin makes one when `ovos-gui` gives it a bus connection.
 
-## Responsibilities
+## Example: register an app
 
-- Emit `homescreen.data.*` and `homescreen.widget.*` bus events at the correct
-  intervals, so the Qt shell (`ovos-shell`) can show a live idle screen without
-  depending on any skill.
-- Register and remove apps and example utterances as skills load and unload.
-- Track OCP media state for the media widget.
-
----
-
-## Bus events emitted
-
-### `homescreen.data.time`
-
-Emitted every **10 seconds** using `ovos_date_parser.get_date_strings()`.
+A skill sends this message:
 
 ```json
-{
-  "time_string":    "14:35",
-  "date_string":    "Friday, 7 March 2026",
-  "weekday_string": "Friday",
-  "day_string":     "7",
-  "month_string":   "March",
-  "year_string":    "2026"
-}
+{"type": "homescreen.register.app", "data": {"skill_id": "my.skill", "name": "Timer", "icon": "/path/icon.png", "event": "my.skill.open"}}
 ```
 
-`mycroft.conf` sets the language and the format (`date_format`, `time_format`).
+The plugin then sends `homescreen.data.apps` with this data, when no other skill has an app:
+
+```json
+{"applications_model": [{"name": "Timer", "thumbnail": "/path/icon.png", "action": "my.skill.open"}]}
+```
+
+`skill_id` is necessary. Without `name`, the plugin uses the skill ID.
+
+## Events that the plugin sends
+
+| Event | Data fields | When |
+| :--- | :--- | :--- |
+| `homescreen.data.time` | `time_string`, `date_string`, `weekday_string`, `day_string`, `month_string`, `year_string` | At start, then each 10 seconds |
+| `homescreen.data.weather` | `weather_api_enabled`, `weather_code`, `weather_temp` | When the weather skill replies |
+| `homescreen.data.wallpaper` | `wallpaper_path`, `selected_wallpaper` | On `homescreen.wallpaper.set` |
+| `homescreen.data.notifications` | `notification_counter`, `notification_model` | On each notification update |
+| `homescreen.data.apps` | `applications_model` | On an app registration, and when a skill with an app detaches |
+| `homescreen.data.examples` | `skill_examples`, `skill_info_enabled`, `skill_info_prefix` | See [Examples](#examples) |
+| `homescreen.data.connectivity` | `system_connectivity` | On a connectivity change |
+| `homescreen.widget.timer` | `count` and the fields of `widget` | On a timer widget message |
+| `homescreen.widget.alarm` | `count` and the fields of `widget` | On an alarm widget message |
+| `homescreen.widget.media` | `enabled`, `widget`, `state` | On a player state change or a track information reply |
+
+## Requests that the plugin sends
+
+| Message | When |
+| :--- | :--- |
+| `homescreen.metadata.get` | At start, so that skills can register again |
+| `skill-ovos-weather.openvoiceos.weather.request` | 5 seconds after start, then each 900 seconds |
+| `ovos.notification.api.request.storage.model` | On a new notification count |
+| `ovos.common_play.track_info` | When the player plays or pauses |
+
+The [weather skill](https://github.com/OpenVoiceOS/ovos-skill-weather) answers the weather request. Without a reply, the plugin sends no weather event. A reply with no `report` field gives `weather_api_enabled: false`, `weather_code: 0` and an empty `weather_temp`.
+
+## Messages that the plugin reads
+
+| Message | Data that it reads | What the plugin does |
+| :--- | :--- | :--- |
+| `homescreen.register.app` | `skill_id`, `name`, `icon`, `event` | It stores the app and sends the apps event. |
+| `homescreen.register.examples` | `skill_id`, `lang`, `utterances` | It stores the examples and sends the examples event. |
+| `detach_skill` | `skill_id` | It removes the app and the examples of the skill. |
+| `homescreen.wallpaper.set` | `url` | It splits the value at the last `/` and sends the wallpaper event. |
+| `ovos.notification.update_counter` | `notification_counter` | It stores the count, asks for the list and sends the notifications event. |
+| `ovos.notification.update_storage_model` | `notification_model` | It stores the list and sends the notifications event. |
+| `skill-ovos-weather.openvoiceos.weather.response` | `report` | It sends the weather event. |
+| `mycroft.network.connected` | | It sends connectivity `network`. |
+| `mycroft.internet.connected` | | It sends connectivity `online`. |
+| `enclosure.notify.no_internet` | | It sends connectivity `offline`. |
+| `ovos.widgets.timer.update` | `widget`, `count` | It sends the timer widget event. |
+| `ovos.widgets.timer.display` | `widget`, `count` | It sends the timer widget event. |
+| `ovos.widgets.timer.remove` | `widget`, `count` | It sends the timer widget event. |
+| `ovos.widgets.alarm.update` | `widget`, `count` | It sends the alarm widget event. |
+| `ovos.widgets.alarm.display` | `widget`, `count` | It sends the alarm widget event. |
+| `ovos.widgets.alarm.remove` | `widget`, `count` | It sends the alarm widget event. |
+| `gui.player.media.service.sync.status` | `state` | State 1 is `playing`, state 2 is `paused`, and other values are `stopped`. |
+| `ovos.common_play.track_info.response` | All fields | It sends the media widget event with these fields as `widget`. |
+| `mycroft.ready` | | It sends the apps and connectivity events again, and the wallpaper and notifications that it has. |
+
+The connectivity value is `offline` until a connectivity message arrives.
+
+## Examples
+
+The examples event holds only the utterances in the `lang` of the configuration. A registration without `lang` counts as `en-US`. The plugin drops empty utterances.
+
+The plugin sends the event:
+
+- 5 seconds after start
+- on each examples registration
+- when a skill with examples and no app detaches
+
+Each send, also a timed one, starts a timer that sends the event again after 900 seconds.
+
+`skill_info_enabled` is `true` only when `homescreen.examples_enabled` is `true` and the list is not empty.
+
+## Settings
+
+The examples keys are in the [README](../README.md#configuration). The time event also reads these global keys of `mycroft.conf`:
+
+| Key | Default of ovos-config | Default in this code | Effect |
+| :--- | :--- | :--- | :--- |
+| `lang` | `en-US` | `en-US` | The language of the date and time strings, and of the examples. |
+| `date_format` | `MDY` | `DMY` | The order of the date: `MDY`, `DMY` or `YMD`. |
+| `time_format` | `half` | `full` | `full` gives a 24-hour clock. Other values give a 12-hour clock. |
+
+[ovos-date-parser](https://github.com/OpenVoiceOS/ovos-date-parser) builds the date and time strings. With another `date_format` value, the plugin logs an error and sends no time event.
 
 ---
-
-### `homescreen.data.weather`
-
-Requested every **900 seconds** through `skill-ovos-weather.openvoiceos.weather.request`.
-The response arrives on `skill-ovos-weather.openvoiceos.weather.response`.
-
-```json
-{ "weather_api_enabled": true, "weather_code": 1, "weather_temp": "22" }
-```
-
-If no weather skill is installed, or the response has no `report` field, the manager
-emits this instead:
-
-```json
-{ "weather_api_enabled": false, "weather_code": 0, "weather_temp": "" }
-```
-
----
-
-### `homescreen.data.wallpaper`
-
-Emitted on `homescreen.wallpaper.set` (the PHAL wallpaper manager API).
-
-```json
-{ "wallpaper_path": "/usr/share/wallpapers/", "selected_wallpaper": "default.jpg" }
-```
-
----
-
-### `homescreen.data.notifications`
-
-Emitted on `ovos.notification.update_counter` (this event also triggers a storage
-model request) and on `ovos.notification.update_storage_model`.
-
-```json
-{ "notification_counter": 3, "notification_model": { "storedmodel": [...] } }
-```
-
----
-
-### `homescreen.data.apps`
-
-Emitted when a skill registers (`homescreen.register.app`) or unregisters
-(`detach_skill`).
-
-```json
-{
-  "applications_model": [
-    { "name": "Timer", "thumbnail": "/path/icon.png", "action": "mycroft.timer.start" }
-  ]
-}
-```
-
-Skills register apps by emitting this event:
-```json
-{
-  "type": "homescreen.register.app",
-  "data": { "skill_id": "ovos-skill-timer", "icon": "...", "event": "...", "name": "Timer" }
-}
-```
-
----
-
-### `homescreen.data.examples`
-
-Emitted on `homescreen.register.examples`, on `detach_skill`, and every
-**900 seconds** to rotate the displayed list.
-
-```json
-{
-  "skill_examples":    { "examples": ["What time is it?", "Tell me a joke"] },
-  "skill_info_enabled": true,
-  "skill_info_prefix":  false
-}
-```
-
-`skill_info_enabled` and `skill_info_prefix` come from `mycroft.conf`, under
-`homescreen.examples_enabled` and `homescreen.examples_prefix`.
-
-Skills register examples by emitting this event:
-```json
-{
-  "type": "homescreen.register.examples",
-  "data": { "skill_id": "ovos-skill-jokes", "lang": "en-US", "utterances": ["Tell me a joke", "Joke please"] }
-}
-```
-
----
-
-### `homescreen.data.connectivity`
-
-Emitted on `mycroft.network.connected`, `mycroft.internet.connected`, and
-`enclosure.notify.no_internet`.
-
-```json
-{ "system_connectivity": "online" }
-```
-
-Possible values: `"online"`, `"network"` (LAN only), `"offline"`.
-
----
-
-### `homescreen.widget.timer`
-
-Emitted on `ovos.widgets.timer.update`, `.display`, and `.remove`.
-
-```json
-{ "count": 2, "timers": [...] }
-```
-
----
-
-### `homescreen.widget.alarm`
-
-Emitted on `ovos.widgets.alarm.update`, `.display`, and `.remove`.
-
-```json
-{ "count": 1, "alarms": [...] }
-```
-
----
-
-### `homescreen.widget.media`
-
-Emitted on OCP player state changes (`gui.player.media.service.sync.status`)
-and on track info responses (`ovos.common_play.track_info.response`).
-
-```json
-{
-  "enabled": true,
-  "state":   "playing",
-  "widget":  { "title": "Song Name", "artist": "Artist", "album": "Album", "image": "..." }
-}
-```
-
-`enabled` is `false` when the player is stopped.
-
----
-
-## Bus events consumed
-
-| Event | Action |
-|---|---|
-| `homescreen.register.examples` | Store examples per skill and language, then re-emit `.examples` |
-| `homescreen.register.app` | Store app entry, then re-emit `.apps` |
-| `detach_skill` | Remove skill from examples and apps, then re-emit affected events |
-| `homescreen.wallpaper.set` | Parse and re-emit `.wallpaper` |
-| `ovos.notification.update_counter` | Store count, request storage model, then re-emit `.notifications` |
-| `ovos.notification.update_storage_model` | Store model, then re-emit `.notifications` |
-| `skill-ovos-weather.openvoiceos.weather.response` | Parse report, then re-emit `.weather` |
-| `mycroft.network.connected` | Set connectivity to `"network"`, then re-emit `.connectivity` |
-| `mycroft.internet.connected` | Set connectivity to `"online"`, then re-emit `.connectivity` |
-| `enclosure.notify.no_internet` | Set connectivity to `"offline"`, then re-emit `.connectivity` |
-| `ovos.widgets.timer.*` | Re-emit `homescreen.widget.timer` |
-| `ovos.widgets.alarm.*` | Re-emit `homescreen.widget.alarm` |
-| `gui.player.media.service.sync.status` | Re-emit `homescreen.widget.media` with state |
-| `ovos.common_play.track_info.response` | Re-emit `homescreen.widget.media` with track data |
-| `mycroft.ready` | Re-push all cached state (apps, connectivity, wallpaper, notifications) |
-
----
-[Home](../README.md)
+[← Prev](protocol.md) · [Home](index.md)
