@@ -2,12 +2,14 @@ import os
 import tempfile
 
 import pytest
-from ovos_utils.fakebus import FakeBus
 
-# isolate the GUI cache and the user config of every test run
+# isolate the GUI cache and the user config of every test run; ovos_config
+# reads the paths when it is imported
 _home = tempfile.mkdtemp(prefix="legacy-gui-test-")
 os.environ["XDG_CACHE_HOME"] = os.path.join(_home, "cache")
 os.environ["XDG_CONFIG_HOME"] = os.path.join(_home, "config")
+
+from ovos_utils.fakebus import FakeBus  # noqa: E402
 
 
 class Recorder:

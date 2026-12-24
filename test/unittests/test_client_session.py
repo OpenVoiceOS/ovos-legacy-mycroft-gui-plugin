@@ -41,7 +41,7 @@ class Client:
                 self.data.setdefault(namespace, {}).update(message["data"])
 
     async def announce(self, **data):
-        await self.socket.write_message(json.dumps({"type": "mycroft.gui.connected", "data": data}))
+        await self.socket.write_message(json.dumps({"type": "mycroft.gui.connected", **data}))
         await self.read()
 
 
