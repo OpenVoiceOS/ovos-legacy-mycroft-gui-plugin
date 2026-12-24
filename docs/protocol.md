@@ -62,7 +62,7 @@ The plugin logs a warning for each other type and drops the message.
 | `system.gui.user.interaction` | `gui.page_interaction` |
 | Other names | `<namespace>.<event_name>`, with the `parameters` as data |
 
-For the first two events, the data holds `namespace`, `page_number` and `skill_id`.
+For the first two events, the data holds `namespace`, `page_number` and `skill_id`. The plugin takes `page_number` from the `number` field of `parameters`. It takes `skill_id` from the `skillId` field of `parameters`. It does not read a `data` object for these events. A field that is absent gives `null`. For example: `{"type": "mycroft.events.triggered", "namespace": "my.skill", "event_name": "system.gui.user.interaction", "parameters": {"number": 0, "skillId": "my.skill"}}`.
 
 The plugin adds `gui_framework` to the context of each of these bus messages.
 

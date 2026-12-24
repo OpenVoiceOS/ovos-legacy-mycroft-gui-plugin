@@ -55,7 +55,7 @@ The plugin keeps the data of each skill. When a page shows, it sends one `mycrof
 
 The plugin does not send the keys `__from`, `__idle` and `__animations`.
 
-A `gui.value.set` message reaches the client immediately only when the page of that skill is on top of the stack. Otherwise, the client gets the data with the next page request of that skill, or when it connects.
+A `gui.value.set` message reaches the client immediately only when the page of that skill is on top of the stack. Otherwise, the client gets the data with the next page request of that skill. A client that connects gets the data of each skill on the stack.
 
 A key that a skill removes with a `None` value stays in the data that the plugin keeps. The plugin sends no message that removes it from the client.
 

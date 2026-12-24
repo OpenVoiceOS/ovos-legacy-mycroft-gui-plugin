@@ -211,6 +211,20 @@ check("protocol.md event names",
        if t.startswith(("gui.page", "system.gui", "page_gained"))},
       ws_events)
 
+client_fields = {}
+for _, d in dicts(ws):
+    for key in ("page_number", "skill_id"):
+        if key in d:
+            client_fields[key] = d[key].args[0].value
+page_text = text("docs/protocol.md")
+check("protocol.md parameters fields",
+      {k: re.search(rf"`{k}` from the `(\w+)` field of `parameters`", page_text).group(1)
+       for k in client_fields},
+      client_fields)
+check("protocol.md client example parameters",
+      set(json.loads(re.search(r'For example: `(\{.*?\})`', page_text).group(1))["parameters"]),
+      set(client_fields.values()))
+
 if failures:
     print("\n".join(["", "DIFFERENCES:"] + failures))
     sys.exit(1)
