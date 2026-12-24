@@ -1,19 +1,17 @@
-"""The developer settings write the user mycroft.conf."""
-import json
-import os
-
+"""What the developer settings save in the user mycroft.conf."""
 from ovos_bus_client import Message
-from ovos_utils.xdg_utils import xdg_config_home
 
-from ovos_legacy_mycroft_gui.config_ui import ConfigUIManager
+from ovos_legacy_mycroft_gui import config_ui
 
 
-def test_the_misc_group_is_saved(bus):
-    ConfigUIManager(bus)
+def test_the_misc_group_is_saved(bus, monkeypatch):
+    """Only the changed value is saved, never the other values of the group."""
+    saved = []
+    # ovos_config sets the path of the user file at its import, which can be
+    # before conftest.py runs: a real save could reach the real file
+    monkeypatch.setattr(config_ui, "update_mycroft_config", saved.append)
+    config_ui.ConfigUIManager(bus)
     bus.emit(Message("ovos.phal.configuration.provider.set", {
         "group_name": "misc",
         "configuration": [{"field_name": "system_unit", "field_value": "imperial"}]}))
-    with open(os.path.join(xdg_config_home(), "mycroft", "mycroft.conf")) as f:
-        saved = json.load(f)
-    assert saved["system_unit"] == "imperial"
-    assert "date_format" not in saved, "a value that nobody changed is not stored"
+    assert saved == [{"system_unit": "imperial"}]
