@@ -46,6 +46,8 @@ A status event from `ovos-gui` has the namespace `system`. Its `event_name` is t
 
 ## Messages from a client
 
+A message from a client is one JSON object. The plugin reads its fields from the top level of the object, next to `type`. For example, `mycroft.session.set` has the fields `namespace` and `data`.
+
 | Type | What the plugin does |
 | :--- | :--- |
 | `mycroft.events.triggered` | It puts an event on the message bus. See the next table. |
@@ -64,11 +66,11 @@ For the first two events, the data holds `namespace`, `page_number` and `skill_i
 
 The plugin adds `gui_framework` to the context of each of these bus messages.
 
-A `mycroft.gui.connected` message that arrives on the WebSocket also gets the `mycroft.gui.port` reply.
+A `mycroft.gui.connected` message that arrives on the WebSocket also causes a `mycroft.gui.port` reply. The plugin sends this reply on the message bus, not on the WebSocket.
 
 ## Sessions
 
-The plugin calls the routing value of a client `site_id`. A client sets it in a `mycroft.gui.connected` message on the WebSocket. The default is `default`.
+The plugin calls the routing value of a client `site_id`. A client sets it in a `mycroft.gui.connected` message on the WebSocket. Put `site_id` at the top level of the JSON object, not in a `data` object: `{"type": "mycroft.gui.connected", "framework": "qt6", "site_id": "kitchen"}`. The default is `default`.
 
 `ovos-gui` passes the `session_id` of a page request to the adapter. The plugin sends the page and its data only to clients with the same `site_id`. It sends a removal and a status event to all clients.
 

@@ -17,10 +17,10 @@ PyPI has no release of this package. Install it from the `dev` branch, into the 
 
 ```bash
 git clone -b dev https://github.com/OpenVoiceOS/ovos-legacy-mycroft-gui-plugin
-uv pip install --prerelease=allow ./ovos-legacy-mycroft-gui-plugin ovos-gui
+uv pip install --prerelease=allow ./ovos-legacy-mycroft-gui-plugin 'ovos-gui>=1.6.1a1'
 ```
 
-The `--prerelease=allow` option is necessary because only prereleases of `ovos-gui` and `ovos-plugin-manager` load GUI adapter plugins.
+The `--prerelease=allow` option is necessary because only prereleases of `ovos-gui` and `ovos-plugin-manager` load GUI adapter plugins. The version floor makes uv replace an older `ovos-gui` that is already installed.
 
 Restart `ovos-gui`. Its log holds this text:
 
@@ -59,7 +59,7 @@ All keys are optional. This `mycroft.conf` block shows the default values:
 
 | Key | Default | Effect |
 | :--- | :--- | :--- |
-| `gui_websocket.host` | `127.0.0.1` | The address on which the WebSocket server listens. |
+| `gui_websocket.host` | `127.0.0.1` (`0.0.0.0` before ovos-config 2.3.8a2) | The address on which the WebSocket server listens. |
 | `gui_websocket.base_port` | `18181` | The port of the server. |
 | `gui_websocket.route` | `/gui` | The URL path of the server. |
 | `gui.adapters.ovos-legacy-mycroft-gui.default_qt_version` | `5` | The framework name in the `mycroft.gui.port` reply, when the client names none. `6` gives `qt6`, and other numbers give `qt5`. |
@@ -68,7 +68,7 @@ All keys are optional. This `mycroft.conf` block shows the default values:
 | `homescreen.examples_prefix` | `false` | The value of `skill_info_prefix` in the examples event. |
 | `homescreen.randomize_examples` | `true` | Shuffle the example utterances. |
 
-The default of `host` comes from the `mycroft.conf` of [ovos-config](https://github.com/OpenVoiceOS/ovos-config). Without a `gui_websocket` section, the code uses `0.0.0.0`. Keep `127.0.0.1` unless a display client runs on another computer. The value `0.0.0.0` opens the server to the whole network.
+The default of `host` comes from the `mycroft.conf` of [ovos-config](https://github.com/OpenVoiceOS/ovos-config). It is `127.0.0.1` from ovos-config 2.3.8a2. In earlier releases, the stable 2.1.1 included, it is `0.0.0.0`. Without a `gui_websocket` section, the code uses `0.0.0.0`. The value `0.0.0.0` opens the server to the whole network. Set `127.0.0.1` in your `mycroft.conf` unless a display client runs on another computer.
 
 The server does not read `gui_websocket.ssl`. It serves `ws://` only.
 
