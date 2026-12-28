@@ -33,15 +33,55 @@ homescreen.widget.media        { enabled, widget, state }
 """
 
 import random
+import re
 import threading
+from datetime import datetime
 from typing import Dict, List, Optional, Tuple
 
+from chronologia.spoken import UnsupportedForm, spoken_date
+from chronologia.written import written_date, written_time
 from ovos_bus_client import Message
 from ovos_config.config import Configuration
-from ovos_date_parser import get_date_strings
 from ovos_utils.lang import standardize_lang_tag
 from ovos_utils.log import LOG
 from ovos_utils.time import now_local
+
+DAY_WITHOUT_ZERO = {"an", "ast", "el", "fy", "gl", "he", "oc", "ro"}
+
+
+def time_strings(now: datetime, lang: str, date_format: str, clock: str) -> Dict[str, str]:
+    """The strings of ``homescreen.data.time``, for each language.
+
+    The page shows the weekday, the day, the month and the year in this order,
+    and cuts the weekday to three letters. The vertical page cuts the month too."""
+    try:
+        # the page has no room for the "ч." (hour) of the Bulgarian 12-hour time
+        time = written_time(lang, now.hour, now.minute, clock=clock, period=False).removesuffix(" ч.")
+    except UnsupportedForm:
+        time = f"{now:%H:%M}"
+    try:
+        date = written_date(lang, day=now.day, month=now.month, year=now.year, order=date_format)
+    except UnsupportedForm:
+        date = now.date().isoformat()
+    try:
+        weekday = written_date(lang, weekday=now.weekday(), width="long")
+        month = written_date(lang, month=now.month, width="long", beside_day=True)
+    except UnsupportedForm:
+        try:
+            weekday = spoken_date(lang, weekday=now.weekday())
+            month = spoken_date(lang, month=now.month)
+        except UnsupportedForm:
+            # the page hides the date when the weekday is empty
+            weekday, month = " ", str(now.month)
+    return {
+        "time_string": time,
+        "date_string": date,
+        "weekday_string": weekday,
+        "day_string": str(now.day) if lang.split("-")[0] in DAY_WITHOUT_ZERO else f"{now:%d}",
+        # ca "de desembre": the cut leaves "de "
+        "month_string": re.sub(r"^(de |d['’])", "", month),
+        "year_string": f"{now:%Y}",
+    }
 
 
 class HomescreenManager:
@@ -153,20 +193,8 @@ class HomescreenManager:
             date_format = config.get("date_format", "DMY")
             time_format = config.get("time_format", "full")
 
-            parts = get_date_strings(
-                dt=now_local(),
-                date_format=date_format,
-                time_format=time_format,
-                lang=lang,
-            )
-            self.bus.emit(Message("homescreen.data.time", {
-                "time_string":    parts.get("time_string", ""),
-                "date_string":    parts.get("date_string", ""),
-                "weekday_string": parts.get("weekday_string", ""),
-                "day_string":     parts.get("day_string", ""),
-                "month_string":   parts.get("month_string", ""),
-                "year_string":    parts.get("year_string", ""),
-            }))
+            self.bus.emit(Message("homescreen.data.time", time_strings(
+                now_local(), lang, date_format, "24h" if time_format == "full" else "12h")))
         except Exception as e:
             LOG.exception(f"HomescreenManager: datetime update failed: {e}")
         finally:
