@@ -100,10 +100,12 @@ The examples keys are in the [README](../README.md#configuration). The time even
 | Key | Default of ovos-config | Default in this code | Effect |
 | :--- | :--- | :--- | :--- |
 | `lang` | `en-US` | `en-US` | The language of the date and time strings, and of the examples. |
-| `date_format` | `MDY` | `DMY` | The order of the date: `MDY`, `DMY` or `YMD`. |
+| `date_format` | `MDY` | `DMY` | The order of the date: `MDY`, `DMY`, `YMD` or `YDM`. |
 | `time_format` | `half` | `full` | `full` gives a 24-hour clock. Other values give a 12-hour clock. |
 
-[ovos-date-parser](https://github.com/OpenVoiceOS/ovos-date-parser) builds the date and time strings. With another `date_format` value, the plugin logs an error and sends no time event.
+[chronologia](https://github.com/TigreGotico/chronologia) builds the date and time strings in the format of the language: the date is `24/12/2026` in pt-PT and `24.12.2026` in de-DE. The 12-hour time has no AM or PM. In Aragonese and Mirandese, the date is the ISO date, `2026-12-24`.
+
+With another `date_format` value, or in a language that chronologia does not write, the plugin logs an error and sends no time event.
 
 ---
 [← Prev](protocol.md) · [Home](index.md)

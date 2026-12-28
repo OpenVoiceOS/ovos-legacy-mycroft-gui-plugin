@@ -34,14 +34,31 @@ homescreen.widget.media        { enabled, widget, state }
 
 import random
 import threading
+from datetime import datetime
 from typing import Dict, List, Optional, Tuple
 
+from chronologia.spoken import UnsupportedForm, spoken_date
+from chronologia.written import written_date, written_time
 from ovos_bus_client import Message
 from ovos_config.config import Configuration
-from ovos_date_parser import get_date_strings
 from ovos_utils.lang import standardize_lang_tag
 from ovos_utils.log import LOG
 from ovos_utils.time import now_local
+
+
+def date_texts(now: datetime, lang: str, date_format: str) -> Tuple[str, str, str]:
+    """The date in digits, the weekday and the month.
+
+    Aragonese and Mirandese have no written names, so the spoken ones stand in,
+    and the date is the ISO date."""
+    try:
+        return (written_date(lang, day=now.day, month=now.month, year=now.year, order=date_format),
+                written_date(lang, weekday=now.weekday(), width="long"),
+                written_date(lang, month=now.month, width="long"))
+    except UnsupportedForm:
+        return (now.date().isoformat(),
+                spoken_date(lang, weekday=now.weekday()),
+                spoken_date(lang, month=now.month))
 
 
 class HomescreenManager:
@@ -153,19 +170,17 @@ class HomescreenManager:
             date_format = config.get("date_format", "DMY")
             time_format = config.get("time_format", "full")
 
-            parts = get_date_strings(
-                dt=now_local(),
-                date_format=date_format,
-                time_format=time_format,
-                lang=lang,
-            )
+            now = now_local()
+            date, weekday, month = date_texts(now, lang, date_format)
             self.bus.emit(Message("homescreen.data.time", {
-                "time_string":    parts.get("time_string", ""),
-                "date_string":    parts.get("date_string", ""),
-                "weekday_string": parts.get("weekday_string", ""),
-                "day_string":     parts.get("day_string", ""),
-                "month_string":   parts.get("month_string", ""),
-                "year_string":    parts.get("year_string", ""),
+                # the large text of the screen: no AM or PM beside it
+                "time_string":    written_time(lang, now.hour, now.minute, period=False,
+                                               clock="24h" if time_format == "full" else "12h"),
+                "date_string":    date,
+                "weekday_string": weekday,
+                "day_string":     f"{now:%d}",
+                "month_string":   month,
+                "year_string":    f"{now:%Y}",
             }))
         except Exception as e:
             LOG.exception(f"HomescreenManager: datetime update failed: {e}")
