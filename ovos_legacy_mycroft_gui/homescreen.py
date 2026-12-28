@@ -33,6 +33,7 @@ homescreen.widget.media        { enabled, widget, state }
 """
 
 import random
+import re
 import threading
 from datetime import datetime
 from typing import Dict, List, Optional, Tuple
@@ -45,20 +46,42 @@ from ovos_utils.lang import standardize_lang_tag
 from ovos_utils.log import LOG
 from ovos_utils.time import now_local
 
+DAY_WITHOUT_ZERO = {"an", "ast", "el", "fy", "gl", "he", "oc", "ro"}
 
-def date_texts(now: datetime, lang: str, date_format: str) -> Tuple[str, str, str]:
-    """The date in digits, the weekday and the month.
 
-    Aragonese and Mirandese have no written names, so the spoken ones stand in,
-    and the date is the ISO date."""
+def time_strings(now: datetime, lang: str, date_format: str, clock: str) -> Dict[str, str]:
+    """The strings of ``homescreen.data.time``, for each language.
+
+    The page shows the weekday, the day, the month and the year in this order,
+    and cuts the weekday to three letters. The vertical page cuts the month too."""
     try:
-        return (written_date(lang, day=now.day, month=now.month, year=now.year, order=date_format),
-                written_date(lang, weekday=now.weekday(), width="long"),
-                written_date(lang, month=now.month, width="long"))
+        # the page has no room for the "ч." (hour) of the Bulgarian 12-hour time
+        time = written_time(lang, now.hour, now.minute, clock=clock, period=False).removesuffix(" ч.")
     except UnsupportedForm:
-        return (now.date().isoformat(),
-                spoken_date(lang, weekday=now.weekday()),
-                spoken_date(lang, month=now.month))
+        time = f"{now:%H:%M}"
+    try:
+        date = written_date(lang, day=now.day, month=now.month, year=now.year, order=date_format)
+    except UnsupportedForm:
+        date = now.date().isoformat()
+    try:
+        weekday = written_date(lang, weekday=now.weekday(), width="long")
+        month = written_date(lang, month=now.month, width="long", beside_day=True)
+    except UnsupportedForm:
+        try:
+            weekday = spoken_date(lang, weekday=now.weekday())
+            month = spoken_date(lang, month=now.month)
+        except UnsupportedForm:
+            # the page hides the date when the weekday is empty
+            weekday, month = " ", str(now.month)
+    return {
+        "time_string": time,
+        "date_string": date,
+        "weekday_string": weekday,
+        "day_string": str(now.day) if lang.split("-")[0] in DAY_WITHOUT_ZERO else f"{now:%d}",
+        # ca "de desembre": the cut leaves "de "
+        "month_string": re.sub(r"^(de |d['’])", "", month),
+        "year_string": f"{now:%Y}",
+    }
 
 
 class HomescreenManager:
@@ -170,18 +193,8 @@ class HomescreenManager:
             date_format = config.get("date_format", "DMY")
             time_format = config.get("time_format", "full")
 
-            now = now_local()
-            date, weekday, month = date_texts(now, lang, date_format)
-            self.bus.emit(Message("homescreen.data.time", {
-                # the large text of the screen: no AM or PM beside it
-                "time_string":    written_time(lang, now.hour, now.minute, period=False,
-                                               clock="24h" if time_format == "full" else "12h"),
-                "date_string":    date,
-                "weekday_string": weekday,
-                "day_string":     f"{now:%d}",
-                "month_string":   month,
-                "year_string":    f"{now:%Y}",
-            }))
+            self.bus.emit(Message("homescreen.data.time", time_strings(
+                now_local(), lang, date_format, "24h" if time_format == "full" else "12h")))
         except Exception as e:
             LOG.exception(f"HomescreenManager: datetime update failed: {e}")
         finally:

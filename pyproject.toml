@@ -15,7 +15,7 @@ dependencies = [
     "ovos_bus_client>=1.0.0",
     "ovos-utils>=0.0.37",
     "ovos-config>=0.0.12",
-    "chronologia>=0.75.0a1",
+    "chronologia>=0.85.0a1",
     "tornado~=6.0,>=6.0.3",
 ]
 
